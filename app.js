@@ -1,4 +1,4 @@
-import { db, newId } from './db.js';
+import { db, newId, onExternalChange } from './db.js';
 import * as places from './places.js';
 import { preparePhoto, blobUrl } from './photos.js';
 import { exportBackup as buildBackup, parseBackup, applyBackup } from './backup.js';
@@ -597,7 +597,9 @@ $('#edit-save').addEventListener('click', async () => {
   const s = state.edit;
   if (!s || editSaving) return;
   if (s.busy) return toast('写真を処理しています。少し待ってください');
-  const at = $('#edit-at').value ? new Date($('#edit-at').value).getTime() : s.entry.at;
+  // 日時欄は分単位。触っていなければ元の日時（秒まで）をそのまま使う
+  const atInput = $('#edit-at').value;
+  const at = atInput && atInput !== toLocalInput(s.entry.at) ? new Date(atInput).getTime() : s.entry.at;
   const updated = {
     ...s.entry,
     text: $('#edit-text').value.trim(),
@@ -610,6 +612,18 @@ $('#edit-save').addEventListener('click', async () => {
   if (!updated.text && !updated.photoIds.length) {
     toast('本文か写真のどちらかは残してください');
     return;
+  }
+  // 別の画面で同じ記録が先に更新・削除されていたら、上書きせずに知らせる
+  const latest = await db.get('entries', s.entry.id);
+  if (!latest) {
+    $('#dlg-edit').close();
+    await loadAll();
+    return toast('この記録は別の画面で削除されています');
+  }
+  if ((latest.updatedAt || 0) !== (s.entry.updatedAt || 0)) {
+    $('#dlg-edit').close();
+    await loadAll();
+    return toast('別の画面で更新されていたため、最新の内容を読み込みました。もう一度編集してください');
   }
   const newPhotos = s.newPhotos.map((p) => ({ ...p, entryId: updated.id }));
   editSaving = true;
@@ -689,12 +703,13 @@ function renderTagAdmin() {
 
 async function deleteTag(t, count) {
   if (!confirm(`タグ「${t.name}」を削除しますか？\n${count}件の記録からこのタグが外れます（記録自体は残ります）`)) return;
-  for (const e of state.entries) {
+  for (const e of await db.getAll('entries')) {
     if (!e.tagIds.includes(t.id)) continue;
     e.tagIds = e.tagIds.filter((x) => x !== t.id);
     e.updatedAt = Date.now();
     await db.put('entries', e);
   }
+  await loadAll();
   await db.delete('tags', t.id);
   state.tags = state.tags.filter((x) => x !== t);
   state.compose.tagIds.delete(t.id);
@@ -770,15 +785,18 @@ async function importBackup(file) {
   const skipped = parsed.skippedEntries + parsed.skippedPhotos;
   const msg =
     `記録 ${parsed.entries.length}件・写真 ${parsed.photos.length}枚を読み込みます。` +
-    '同じ記録は上書きされ、それ以外の記録はそのまま残ります。' +
+    '同じ記録がこの端末にもある場合は、更新日時が新しい方を残します。それ以外の記録はそのまま残ります。' +
     (skipped ? `\n（壊れている・不正なデータ ${skipped}件は取り込みません）` : '');
   if (!confirm(msg)) return;
-  await applyBackup(parsed);
+  const keptLocal = await applyBackup(parsed);
   state.photoCache.clear();
   await loadAll();
   renderTagAdmin();
   renderBackupStatus();
-  toast(`${parsed.entries.length}件を読み込みました`);
+  toast(
+    `${parsed.entries.length - keptLocal}件を読み込みました` +
+      (keptLocal ? `（${keptLocal}件は端末の方が新しいので残しました）` : ''),
+  );
 }
 
 $('#btn-export').addEventListener('click', () => exportBackup().catch((e) => { console.error(e); toast('書き出しに失敗しました'); }));
@@ -828,9 +846,15 @@ async function boot() {
   locate();
 
   // アプリに戻ってきたら時刻と現在地を更新
+  // 他の画面（ホーム画面アプリと Chrome のタブ）で変更されたら読み直す
+  onExternalChange(() => {
+    if (!$('#dlg-edit').open) loadAll();
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     updateNow();
+    if (!$('#dlg-edit').open) loadAll();
     if (!$('#text').value && !state.compose.photos.length) {
       state.compose.placeTouched = false;
       locate();

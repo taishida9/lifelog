@@ -192,6 +192,7 @@ export async function parseBackup(file) {
   return { entries, photos, tags, places, skippedEntries, skippedPhotos };
 }
 
+/** 戻り値: 端末側の方が新しかったため上書きしなかった記録の件数 */
 export async function applyBackup(parsed) {
-  await db.importAll(parsed);
+  return db.importAll(parsed);
 }
