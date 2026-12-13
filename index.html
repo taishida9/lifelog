@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#060A12">
+  <meta name="color-scheme" content="dark">
+  <!-- 読み込めるのは自分のファイルだけ。外部へ通信できるのは位置候補の2サーバーだけ -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' https://overpass-api.de https://nominatim.openstreetmap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="strict-origin">
+  <title>Lifelog</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-camera" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 16l5-5 4 4 2-2 5 5"/><circle cx="15.5" cy="9" r="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" d="M12 21s-6-6.2-6-11a6 6 0 0 1 12 0c0 4.8-6 11-6 11z"/><circle cx="12" cy="10" r="2.2" fill="currentColor"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M16 16l4 4"/></symbol>
+  </svg>
+
+  <header class="top">
+    <h1>LIFELOG</h1>
+    <button id="btn-menu" class="icon-btn" aria-label="メニュー"><svg><use href="#i-menu"/></svg></button>
+  </header>
+
+  <main>
+    <!-- 入力 -->
+    <section class="composer cut" id="composer">
+      <div class="composer-head">
+        <span id="now-label" class="mono"></span>
+        <span id="draft-label" class="muted small"></span>
+      </div>
+      <textarea id="text" rows="3" placeholder="いま、どこで、何を、どう感じた？" autocomplete="off"></textarea>
+      <div class="photo-row" id="compose-photos"></div>
+      <div class="chips-row">
+        <button id="place-chip" class="chip place-chip" type="button"><svg><use href="#i-pin"/></svg><span></span></button>
+      </div>
+      <div class="chips-row tags" id="compose-tags"></div>
+      <div class="actions">
+        <label class="icon-btn" aria-label="撮影する">
+          <input type="file" accept="image/*" capture="environment" id="in-camera" hidden>
+          <svg><use href="#i-camera"/></svg>
+        </label>
+        <label class="icon-btn" aria-label="写真を選ぶ">
+          <input type="file" accept="image/*" multiple id="in-gallery" hidden>
+          <svg><use href="#i-image"/></svg>
+        </label>
+        <span class="spacer"></span>
+        <button id="btn-save" class="primary" type="button">保存</button>
+      </div>
+    </section>
+
+    <!-- 絞り込み -->
+    <section class="filters">
+      <div class="search-box">
+        <svg><use href="#i-search"/></svg>
+        <input id="search" type="search" placeholder="キーワード・場所・タグで検索" enterkeyhint="search">
+      </div>
+      <div class="chips-row tags scroll" id="filter-tags"></div>
+      <p id="backup-notice" class="notice" hidden></p>
+    </section>
+
+    <!-- タイムライン -->
+    <section id="timeline" aria-live="polite"></section>
+  </main>
+
+  <!-- 場所の選択 -->
+  <dialog id="dlg-place" class="sheet">
+    <div class="sheet-head"><h2>場所</h2><button class="icon-btn" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button></div>
+    <div class="sheet-body" id="place-list"></div>
+  </dialog>
+
+  <!-- 記録の編集 -->
+  <dialog id="dlg-edit" class="sheet">
+    <div class="sheet-head"><h2>記録を編集</h2><button class="icon-btn" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button></div>
+    <div class="sheet-body">
+      <input type="datetime-local" id="edit-at">
+      <textarea id="edit-text" rows="4"></textarea>
+      <div class="photo-row" id="edit-photos"></div>
+      <div class="chips-row">
+        <label class="chip"><input type="file" accept="image/*" multiple id="edit-in-photo" hidden><svg><use href="#i-image"/></svg><span>写真を追加</span></label>
+        <button id="edit-place-chip" class="chip place-chip" type="button"><svg><use href="#i-pin"/></svg><span></span></button>
+      </div>
+      <div class="chips-row tags" id="edit-tags"></div>
+      <div class="actions">
+        <button id="edit-delete" class="danger" type="button">削除</button>
+        <span class="spacer"></span>
+        <button id="edit-save" class="primary" type="button">保存</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- メニュー -->
+  <dialog id="dlg-menu" class="sheet">
+    <div class="sheet-head"><h2>メニュー</h2><button class="icon-btn" data-close aria-label="閉じる"><svg><use href="#i-close"/></svg></button></div>
+    <div class="sheet-body">
+      <h3>タグ</h3>
+      <div id="tag-admin"></div>
+      <h3>場所の候補</h3>
+      <label class="toggle">
+        <input type="checkbox" id="place-network">
+        <span>周辺の施設をネットで探す
+          <span class="muted small">オンにすると、約10m 単位に丸めた現在地を OpenStreetMap のサーバーに送って施設名を探します。オフでも、過去に選んだ場所と手入力は使えます。</span>
+        </span>
+      </label>
+      <h3>バックアップ（機種変更にも使う）</h3>
+      <p class="muted small" id="backup-status"></p>
+      <div class="stack">
+        <button id="btn-export" type="button">バックアップを書き出す</button>
+        <label class="button-like"><input type="file" accept=".zip,.json,application/zip,application/json" id="in-import" hidden>バックアップから読み込む</label>
+      </div>
+      <h3>この端末の保存状態</h3>
+      <p class="muted small" id="storage-status"></p>
+    </div>
+  </dialog>
+
+  <!-- 写真の拡大 -->
+  <dialog id="dlg-photo" class="photo-view">
+    <img alt="">
+  </dialog>
+
+  <div id="toast" role="status"></div>
+</body>
+</html>
