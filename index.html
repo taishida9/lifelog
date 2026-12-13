@@ -110,11 +110,22 @@
           <span class="muted small">オンにすると、約10m 単位に丸めた現在地を OpenStreetMap のサーバーに送って施設名を探します。オフでも、過去に選んだ場所と手入力は使えます。</span>
         </span>
       </label>
-      <h3>バックアップ（機種変更にも使う）</h3>
+      <h3>自動バックアップ（毎日）</h3>
+      <p class="muted small">その日最初にアプリを開いたときに自動で保存します。7日に1回は全体、それ以外の日は変わった分だけ。フォルダ保存では古いファイルは自動で整理します（全体2世代分を残す）。</p>
+      <p class="small" id="ab-status"></p>
+      <p class="muted small" id="ab-unsupported" hidden>このブラウザはフォルダへの保存に対応していないため、ダウンロードフォルダに保存します。</p>
+      <div class="stack">
+        <button id="ab-choose" type="button">保存先フォルダを選ぶ</button>
+        <button id="ab-download" type="button">保存先をダウンロードフォルダにする</button>
+        <button id="ab-now" type="button">今すぐバックアップ</button>
+        <label class="toggle"><input type="checkbox" id="ab-enabled"><span>自動バックアップを有効にする</span></label>
+      </div>
+      <h3>手動バックアップ・復元（機種変更にも使う）</h3>
+      <p class="muted small">復元するときは、自動バックアップのフォルダにあるファイルを全部まとめて選んで読み込めば元に戻ります。</p>
       <p class="muted small" id="backup-status"></p>
       <div class="stack">
         <button id="btn-export" type="button">バックアップを書き出す</button>
-        <label class="button-like"><input type="file" accept=".zip,.json,application/zip,application/json" id="in-import" hidden>バックアップから読み込む</label>
+        <label class="button-like"><input type="file" accept=".zip,.json,application/zip,application/json" id="in-import" multiple hidden>バックアップから読み込む（複数選択可）</label>
       </div>
       <h3>この端末の保存状態</h3>
       <p class="muted small" id="storage-status"></p>

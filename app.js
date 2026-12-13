@@ -1,7 +1,8 @@
 import { db, newId, onExternalChange } from './db.js';
 import * as places from './places.js';
 import { preparePhoto, blobUrl } from './photos.js';
-import { exportBackup as buildBackup, parseBackup, applyBackup } from './backup.js';
+import { exportBackup as buildBackup, parseBackup, mergeParsed, applyBackup } from './backup.js';
+import * as auto from './autobackup.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const MAX_PHOTOS = 3;
@@ -668,7 +669,7 @@ $('#place-network').addEventListener('change', (e) => {
 $('#btn-menu').addEventListener('click', async () => {
   $('#place-network').checked = placeNetworkOn();
   renderTagAdmin();
-  await renderBackupStatus();
+  await Promise.all([renderBackupStatus(), renderAutoBackup()]);
   openSheet($('#dlg-menu'));
 });
 
@@ -710,7 +711,7 @@ async function deleteTag(t, count) {
     await db.put('entries', e);
   }
   await loadAll();
-  await db.delete('tags', t.id);
+  await db.deleteTag(t.id);
   state.tags = state.tags.filter((x) => x !== t);
   state.compose.tagIds.delete(t.id);
   renderTagAdmin();
@@ -761,14 +762,20 @@ async function exportBackup() {
   toast(`記録${entries}件・写真${photos}枚を書き出しました（ダウンロード）`);
 }
 
-async function importBackup(file) {
-  let parsed;
-  try {
-    parsed = await parseBackup(file);
-  } catch (e) {
-    console.error(e);
-    return toast(`読み込めませんでした：${e.message}`);
+async function importBackup(files) {
+  const parsedList = [];
+  const failed = [];
+  for (const f of files) {
+    try {
+      parsedList.push(await parseBackup(f));
+    } catch (e) {
+      console.error(e);
+      failed.push(`${f.name}：${e.message}`);
+    }
   }
+  if (!parsedList.length) return toast(`読み込めませんでした：${failed.join(' / ')}`);
+  const parsed = mergeParsed(parsedList);
+
   // 同じ名前のタグが既にあれば、そちらにまとめる（重複タグを作らない）
   const byName = new Map(state.tags.map((t) => [t.name, t.id]));
   const remap = new Map();
@@ -784,40 +791,121 @@ async function importBackup(file) {
 
   const skipped = parsed.skippedEntries + parsed.skippedPhotos;
   const msg =
-    `記録 ${parsed.entries.length}件・写真 ${parsed.photos.length}枚を読み込みます。` +
-    '同じ記録がこの端末にもある場合は、更新日時が新しい方を残します。それ以外の記録はそのまま残ります。' +
+    `${parsedList.length}個のファイルから、記録 ${parsed.entries.length}件・写真 ${parsed.photos.length}枚を読み込みます。` +
+    '同じ記録がこの端末にもある場合は、更新日時が新しい方を残します。削除した記録の削除も反映します。' +
+    (failed.length ? `\n（読めなかったファイル ${failed.length}個は飛ばします）` : '') +
     (skipped ? `\n（壊れている・不正なデータ ${skipped}件は取り込みません）` : '');
   if (!confirm(msg)) return;
-  const keptLocal = await applyBackup(parsed);
+  const { keptLocal, removed } = await applyBackup(parsed);
+  await auto.markForceFull(); // 読み込んだ分は差分に出ないので、次の自動バックアップは全体にする
   state.photoCache.clear();
   await loadAll();
   renderTagAdmin();
   renderBackupStatus();
   toast(
     `${parsed.entries.length - keptLocal}件を読み込みました` +
-      (keptLocal ? `（${keptLocal}件は端末の方が新しいので残しました）` : ''),
+      (keptLocal ? `（${keptLocal}件は端末の方が新しいので残しました）` : '') +
+      (removed ? `・削除 ${removed}件を反映` : ''),
   );
 }
 
 $('#btn-export').addEventListener('click', () => exportBackup().catch((e) => { console.error(e); toast('書き出しに失敗しました'); }));
 $('#in-import').addEventListener('change', async (e) => {
-  const f = e.target.files?.[0];
+  const files = [...(e.target.files || [])];
   e.target.value = '';
-  if (f) await importBackup(f).catch((err) => { console.error(err); toast('読み込みに失敗しました'); });
+  if (files.length) await importBackup(files).catch((err) => { console.error(err); toast('読み込みに失敗しました'); });
 });
 
-function renderBackupNotice() {
-  const n = $('#backup-notice');
-  const last = Number(localStorage.getItem(EXPORT_KEY) || 0);
-  const days = (Date.now() - last) / 86400000;
-  const show = state.entries.length >= 10 && days > 30;
-  n.hidden = !show;
-  if (show) {
-    n.replaceChildren(
-      last ? `最後のバックアップから${Math.floor(days)}日経っています。` : 'まだバックアップがありません。',
-      el('button', { type: 'button', onclick: () => exportBackup() }, '今すぐ書き出す'),
-    );
+// ================================================================ auto backup
+
+const fmtResult = (r) => {
+  if (!r) return 'まだ実行していません。';
+  const when = fmtNow(r.at);
+  if (r.needsPermission) return `${when}：保存先フォルダへのアクセス許可が必要です。`;
+  if (r.error) return `${when}：失敗しました（${r.error}）。`;
+  if (r.noChanges) return `${when}：前回から変更がなかったので、ファイルは作りませんでした。`;
+  return `${when}：${r.kind === 'full' ? '全体' : '差分'}（記録${r.entries}件・写真${r.photos}枚）を ${r.file} に保存しました。`;
+};
+
+async function renderAutoBackup() {
+  const st = await auto.getStatus();
+  const where =
+    st.mode === 'folder' ? `保存先：フォルダ「${st.dirName}」` : st.mode === 'download' ? '保存先：ダウンロードフォルダ' : '保存先：未設定';
+  $('#ab-status').textContent = `${where}。${st.enabled ? '' : '（停止中）'}直近：${fmtResult(st.result)}`;
+  $('#ab-enabled').checked = st.enabled;
+  $('#ab-enabled').disabled = !st.mode;
+  $('#ab-now').disabled = !st.mode;
+  $('#ab-choose').hidden = !auto.folderSupported();
+  $('#ab-choose').textContent = st.mode === 'folder' ? '保存先フォルダを変える' : '保存先フォルダを選ぶ';
+  $('#ab-download').hidden = st.mode === 'download';
+  $('#ab-unsupported').hidden = auto.folderSupported();
+}
+
+async function runAutoBackup(opts = {}) {
+  const r = await auto.runIfDue(opts);
+  if (r && !r.error && !r.needsPermission) localStorage.setItem(EXPORT_KEY, String(r.at));
+  if (r && opts.interactive) toast(r.error ? `バックアップに失敗：${r.error}` : r.noChanges ? '変更がないのでスキップしました' : 'バックアップしました');
+  if ($('#dlg-menu').open) renderAutoBackup();
+  renderBackupNotice();
+  return r;
+}
+
+$('#ab-choose').addEventListener('click', async () => {
+  try {
+    const name = await auto.chooseFolder();
+    toast(`保存先を「${name}」にしました`);
+    await runAutoBackup({ force: true, interactive: true });
+  } catch (e) {
+    if (e?.name !== 'AbortError') toast(`フォルダを使えませんでした：${e.message}`);
   }
+  renderAutoBackup();
+});
+$('#ab-download').addEventListener('click', async () => {
+  await auto.useDownloads();
+  await runAutoBackup({ force: true, interactive: true });
+  renderAutoBackup();
+});
+$('#ab-now').addEventListener('click', () => runAutoBackup({ force: true, interactive: true }));
+$('#ab-enabled').addEventListener('change', async (e) => {
+  await auto.setEnabled(e.target.checked);
+  renderAutoBackup();
+  renderBackupNotice();
+});
+
+/** 画面上部のお知らせ：自動バックアップの許可切れ・失敗・未設定 */
+async function renderBackupNotice() {
+  const n = $('#backup-notice');
+  const st = await auto.getStatus();
+  const r = st.result;
+  const openMenu = () => $('#btn-menu').click();
+  let content = null;
+  if (st.enabled && r?.needsPermission) {
+    content = [
+      '自動バックアップの保存先フォルダへのアクセス許可が必要です。',
+      el('button', {
+        type: 'button',
+        onclick: async () => {
+          if (await auto.ensurePermission(true)) await runAutoBackup({ interactive: true });
+          else toast('許可されませんでした');
+        },
+      }, '許可する'),
+    ];
+  } else if (st.enabled && r?.error) {
+    content = ['自動バックアップに失敗しました。', el('button', { type: 'button', onclick: openMenu }, '確認する')];
+  } else if (!st.mode && state.entries.length >= 3) {
+    content = ['毎日の自動バックアップがまだ設定されていません。', el('button', { type: 'button', onclick: openMenu }, '設定する')];
+  } else if (!st.enabled || !st.mode) {
+    const last = Number(localStorage.getItem(EXPORT_KEY) || 0);
+    const days = (Date.now() - last) / 86400000;
+    if (state.entries.length >= 10 && days > 30) {
+      content = [
+        last ? `最後のバックアップから${Math.floor(days)}日経っています。` : 'まだバックアップがありません。',
+        el('button', { type: 'button', onclick: () => exportBackup() }, '今すぐ書き出す'),
+      ];
+    }
+  }
+  n.hidden = !content;
+  if (content) n.replaceChildren(...content);
 }
 
 // ================================================================ boot
@@ -844,6 +932,8 @@ async function boot() {
   renderComposePlace();
   await loadAll();
   locate();
+  // 起動直後の操作を邪魔しないよう、少し待ってから自動バックアップ
+  setTimeout(() => runAutoBackup().catch((e) => console.warn('autobackup', e)), 2500);
 
   // アプリに戻ってきたら時刻と現在地を更新
   // 他の画面（ホーム画面アプリと Chrome のタブ）で変更されたら読み直す
@@ -855,6 +945,7 @@ async function boot() {
     if (document.visibilityState !== 'visible') return;
     updateNow();
     if (!$('#dlg-edit').open) loadAll();
+    runAutoBackup().catch((e) => console.warn('autobackup', e)); // 日付が変わっていれば実行
     if (!$('#text').value && !state.compose.photos.length) {
       state.compose.placeTouched = false;
       locate();

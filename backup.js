@@ -69,6 +69,12 @@ function cleanHistory(p) {
   };
 }
 
+function cleanTomb(d) {
+  if (!d || typeof d !== 'object' || !['entry', 'tag'].includes(d.type) || !isStr(d.id, 64)) return null;
+  const at = num(d.at);
+  return at == null || at < 0 ? null : { type: d.type, id: d.id, at };
+}
+
 /** 中身が本当に画像か（先頭バイト）を確かめる */
 async function asImage(blob) {
   if (!blob || blob.size === 0 || blob.size > MAX_PHOTO_BYTES) return null;
@@ -97,13 +103,36 @@ function dataUrlToBlob(s) {
 
 // ================================================================ export
 
-export async function exportBackup() {
-  const [entries, tags, places, photos] = await Promise.all([
+/**
+ * バックアップを作る。
+ * kind: 'full'（全部）| 'diff'（since より後に変わった記録だけ。タグ・場所・削除の記録は毎回全部入れる）
+ * 戻り値: { blob, entries, photos, empty }（empty: 差分が何もない）
+ */
+export async function exportBackup({ kind = 'full', since = 0 } = {}) {
+  const [allEntries, tags, places, deleted] = await Promise.all([
     db.getAll('entries'),
     db.getAll('tags'),
     db.getAll('places'),
-    db.getAll('photos'),
+    db.getAll('deleted'),
   ]);
+  const entries = kind === 'diff' ? allEntries.filter((e) => (e.updatedAt || 0) > since) : allEntries;
+  const tombs = deleted.map((d) => ({ type: d.type, id: d.id, at: d.at }));
+  const empty = kind === 'diff' && !entries.length && !deleted.some((d) => d.at > since);
+
+  // 写真: 全体なら全部、差分なら変わった記録の写真だけ
+  let photos;
+  if (kind === 'diff') {
+    photos = [];
+    for (const e of entries) {
+      for (const id of e.photoIds || []) {
+        const p = await db.get('photos', id);
+        if (p) photos.push(p);
+      }
+    }
+  } else {
+    photos = await db.getAll('photos');
+  }
+
   const files = [];
   const photoMeta = [];
   for (const p of photos) {
@@ -117,15 +146,18 @@ export async function exportBackup() {
   }
   const data = {
     app: 'lifelog',
-    version: 2,
+    version: 3,
+    kind,
+    since: kind === 'diff' ? since : 0,
     exportedAt: new Date().toISOString(),
     entries,
     tags,
     places,
+    deleted: tombs,
     photos: photoMeta,
   };
   files.unshift({ name: 'data.json', data: JSON.stringify(data, null, 1) });
-  return { blob: await makeZip(files), entries: entries.length, photos: photos.length };
+  return { blob: await makeZip(files), entries: entries.length, photos: photos.length, empty };
 }
 
 // ================================================================ import
@@ -188,11 +220,47 @@ export async function parseBackup(file) {
   }
   const tags = (Array.isArray(json.tags) ? json.tags : []).map(cleanTag).filter(Boolean);
   const places = (Array.isArray(json.places) ? json.places : []).map(cleanHistory).filter(Boolean);
+  const deleted = (Array.isArray(json.deleted) ? json.deleted : []).map(cleanTomb).filter(Boolean);
+  const exportedAt = Date.parse(json.exportedAt) || 0;
 
-  return { entries, photos, tags, places, skippedEntries, skippedPhotos };
+  return { entries, photos, tags, places, deleted, skippedEntries, skippedPhotos, kind: json.kind === 'diff' ? 'diff' : 'full', exportedAt };
 }
 
-/** 戻り値: 端末側の方が新しかったため上書きしなかった記録の件数 */
+/** 複数ファイルの読み込み結果を1つにまとめる（同じ記録は更新日時が新しい方） */
+export function mergeParsed(list) {
+  const newer = (a, b) => ((b.updatedAt || 0) > (a.updatedAt || 0) ? b : a);
+  const entries = new Map();
+  const photos = new Map();
+  const tags = new Map();
+  const places = new Map();
+  const deleted = new Map();
+  let skippedEntries = 0;
+  let skippedPhotos = 0;
+  // 古いファイルから順に重ねる（タグ名・場所の回数などは新しいファイルの値が残る）
+  for (const p of [...list].sort((a, b) => a.exportedAt - b.exportedAt)) {
+    for (const e of p.entries) entries.set(e.id, entries.has(e.id) ? newer(entries.get(e.id), e) : e);
+    for (const x of p.photos) photos.set(x.id, x);
+    for (const x of p.tags) tags.set(x.id, x);
+    for (const x of p.places) places.set(x.key, x);
+    for (const d of p.deleted) {
+      const k = `${d.type}:${d.id}`;
+      if (!deleted.has(k) || deleted.get(k).at < d.at) deleted.set(k, d);
+    }
+    skippedEntries += p.skippedEntries;
+    skippedPhotos += p.skippedPhotos;
+  }
+  return {
+    entries: [...entries.values()],
+    photos: [...photos.values()],
+    tags: [...tags.values()],
+    places: [...places.values()],
+    deleted: [...deleted.values()],
+    skippedEntries,
+    skippedPhotos,
+  };
+}
+
+/** 戻り値: { keptLocal, removed } */
 export async function applyBackup(parsed) {
   return db.importAll(parsed);
 }

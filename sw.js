@@ -2,7 +2,7 @@
 // 新しい版は「全ファイルをそろえて取得できたとき」だけ切り替わる（新旧のファイルが混ざって起動しなくなるのを防ぐ）。
 // 地図 API（OpenStreetMap）などアプリ外への通信はキャッシュしない。
 // ※ アプリのファイルを変えたら VERSION を必ず上げること。
-const VERSION = '2026-12-13.3';
+const VERSION = '2026-12-13.4';
 const CACHE = `lifelog-shell-${VERSION}`;
 const SHELL = [
   './',
@@ -14,6 +14,7 @@ const SHELL = [
   './photos.js',
   './zip.js',
   './backup.js',
+  './autobackup.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
