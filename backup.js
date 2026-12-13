@@ -5,7 +5,9 @@
 import { db } from './db.js';
 import { makeZip, readZip } from './zip.js';
 
-const MAX_TEXT = 20000;
+const MAX_TEXT = 1_000_000; // 本文はほぼ無制限（長文も切らない）
+const MAX_NAME = 500;
+const MAX_DATA_JSON = 300 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const SOURCES = ['history', 'osm', 'address', 'manual'];
 
@@ -22,7 +24,7 @@ function cleanLatLng(lat, lng) {
 }
 
 function cleanPlace(p) {
-  if (!p || typeof p !== 'object' || !isStr(p.name, 200) || !p.name.trim()) return null;
+  if (!p || typeof p !== 'object' || !isStr(p.name, MAX_NAME) || !p.name.trim()) return null;
   const [lat, lng] = cleanLatLng(p.lat, p.lng);
   return { name: p.name.trim(), lat, lng, source: SOURCES.includes(p.source) ? p.source : 'manual' };
 }
@@ -56,7 +58,7 @@ function cleanTag(t, i) {
 }
 
 function cleanHistory(p) {
-  if (!p || typeof p !== 'object' || !isStr(p.key, 300) || !isStr(p.name, 200)) return null;
+  if (!p || typeof p !== 'object' || !isStr(p.key, MAX_NAME + 100) || !isStr(p.name, MAX_NAME)) return null;
   const [lat, lng] = cleanLatLng(p.lat, p.lng);
   if (lat == null) return null;
   return {
@@ -157,7 +159,9 @@ export async function exportBackup({ kind = 'full', since = 0 } = {}) {
     photos: photoMeta,
   };
   files.unshift({ name: 'data.json', data: JSON.stringify(data, null, 1) });
-  return { blob: await makeZip(files), entries: entries.length, photos: photos.length, empty };
+  // タグの名前・並び順の変更は記録の更新日時に出ないので、署名で比べる
+  const tagsSig = JSON.stringify([...tags].sort((a, b) => (a.id < b.id ? -1 : 1)).map((t) => [t.id, t.name, t.order]));
+  return { blob: await makeZip(files), entries: entries.length, photos: photos.length, empty, tagsSig };
 }
 
 // ================================================================ import
@@ -173,6 +177,7 @@ export async function parseBackup(file) {
     zipFiles = await readZip(file);
     const dataBlob = zipFiles.get('data.json');
     if (!dataBlob) throw new Error('data.json がありません');
+    if (dataBlob.size > MAX_DATA_JSON) throw new Error('data.json が大きすぎます');
     json = JSON.parse(await dataBlob.text());
   } else {
     if (file.size > 2 * 1024 * 1024 * 1024) throw new Error('ファイルが大きすぎます');

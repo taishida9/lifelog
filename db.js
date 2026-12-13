@@ -144,6 +144,8 @@ export const db = {
           keptLocal++;
           continue;
         }
+        // 置き換える記録から外れた写真は消す（使われない写真を残さない）
+        if (cur) for (const id of cur.photoIds || []) if (!(v.photoIds || []).includes(id)) ps.delete(id);
         es.put(v);
       }
       // 3. 削除を反映（端末にある記録の方が新しければ残す）
@@ -160,10 +162,10 @@ export const db = {
         }
       }
       // 4. 写真・タグ・場所
+      // 写真は、取り込み後の記録が実際に使っているものだけ入れる
       for (const p of photos) {
         const owner = await wrap(es.get(p.entryId));
-        if (!owner && tombs.has(tombKey('entry', p.entryId))) continue;
-        ps.put(p);
+        if (owner && (owner.photoIds || []).includes(p.id)) ps.put(p);
       }
       for (const v of tags) if (!tombs.has(tombKey('tag', v.id))) ts.put(v);
       for (const v of places) t.objectStore('places').put(v);

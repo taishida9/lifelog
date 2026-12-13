@@ -244,9 +244,9 @@ async function openPlaceSheet({ candidates = [], current = null, pos = null, sta
     el('span', { class: 'name' }, p.name, sub ? el('span', { class: 'sub' }, sub) : null),
     pos && p.lat != null && p.source !== 'address' ? el('span', { class: 'dist' }, places.formatDistance(places.distance(pos.lat, pos.lng, p.lat, p.lng))) : null);
 
-  const nameInput = el('input', { class: 'tag-input', placeholder: '場所の名前', style: 'width:100%', enterkeyhint: 'done' });
+  const nameInput = el('input', { class: 'tag-input', placeholder: '場所の名前', style: 'width:100%', enterkeyhint: 'done', maxlength: 100 });
   const manualPick = () => {
-    const name = nameInput.value.trim();
+    const name = nameInput.value.trim().slice(0, 100);
     if (!name) return;
     pick({ name, lat: pos?.lat ?? null, lng: pos?.lng ?? null, source: 'manual' });
   };

@@ -20,6 +20,8 @@ const K = {
   lastFullAt: 'ab.lastFullAt',
   forceFull: 'ab.forceFull',
   result: 'ab.result', // { at, kind, entries, photos, file, error, needsPermission, noChanges }
+  tagsSig: 'ab.tagsSig', // 前回バックアップ時のタグ一覧（名前変更の検出用）
+  written: 'ab.written', // この端末が書いたファイル名（整理で消してよいのはこれだけ）
 };
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -65,12 +67,17 @@ export const markForceFull = () => db.setSetting(K.forceFull, true);
 
 /** フォルダへの書き込み許可。interactive=true ならボタン操作の中で許可を求める */
 export async function ensurePermission(interactive = false) {
-  const dir = await db.getSetting(K.dir);
-  if (!dir) return false;
-  const opts = { mode: 'readwrite' };
-  if ((await dir.queryPermission(opts)) === 'granted') return true;
-  if (!interactive) return false;
-  return (await dir.requestPermission(opts)) === 'granted';
+  try {
+    const dir = await db.getSetting(K.dir);
+    if (!dir) return false;
+    const opts = { mode: 'readwrite' };
+    if ((await dir.queryPermission(opts)) === 'granted') return true;
+    if (!interactive) return false;
+    return (await dir.requestPermission(opts)) === 'granted';
+  } catch (e) {
+    console.warn('permission', e);
+    return false;
+  }
 }
 
 async function writeToFolder(dir, name, blob) {
@@ -95,11 +102,15 @@ function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-/** 全体バックアップを KEEP_FULLS 世代残し、それより古いファイルを消す */
+/**
+ * 全体バックアップを KEEP_FULLS 世代残し、それより古いファイルを消す。
+ * 消すのは「この端末が書いたファイル」だけ（機種変更前の端末のバックアップなどは触らない）。
+ */
 async function cleanup(dir) {
+  const written = new Set((await db.getSetting(K.written)) || []);
   const files = [];
   for await (const [name, h] of dir.entries()) {
-    const m = h.kind === 'file' && FILE_RE.exec(name);
+    const m = h.kind === 'file' && written.has(name) && FILE_RE.exec(name);
     if (m) files.push({ name, kind: m[1], ts: m[2] });
   }
   const fulls = files.filter((f) => f.kind === 'full').sort((a, b) => b.ts.localeCompare(a.ts));
@@ -110,12 +121,14 @@ async function cleanup(dir) {
     if (f.ts < cutoff) {
       try {
         await dir.removeEntry(f.name);
+        written.delete(f.name);
         n++;
       } catch (e) {
         console.warn('cleanup', f.name, e);
       }
     }
   }
+  await db.setSetting(K.written, [...written]);
   return n;
 }
 
@@ -156,14 +169,18 @@ export function runIfDue({ force = false, interactive = false } = {}) {
       }
 
       let result;
+      let tagsSig = null;
       try {
         const out = await exportBackup({ kind, since: lastAt });
-        if (out.empty) {
+        tagsSig = out.tagsSig;
+        if (out.empty && out.tagsSig === (await db.getSetting(K.tagsSig))) {
           result = { at: startedAt, kind, noChanges: true, entries: 0, photos: 0 };
         } else {
           const name = `lifelog-${kind}-${stamp(new Date(startedAt))}.zip`;
           if (dir) {
             await writeToFolder(dir, name, out.blob);
+            const written = (await db.getSetting(K.written)) || [];
+            await db.setSetting(K.written, [...written, name].slice(-500));
             if (kind === 'full') await cleanup(dir).catch((e) => console.warn(e));
           } else {
             download(name, out.blob);
@@ -178,6 +195,7 @@ export function runIfDue({ force = false, interactive = false } = {}) {
       }
 
       await db.setSetting(K.lastAt, startedAt);
+      if (tagsSig != null) await db.setSetting(K.tagsSig, tagsSig);
       await db.setSetting(K.lastDay, dayKey(new Date(startedAt)));
       if (kind === 'full' && !result.noChanges) {
         await db.setSetting(K.lastFullAt, startedAt);
