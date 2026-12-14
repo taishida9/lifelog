@@ -216,7 +216,7 @@ function renderComposePlace() {
   renderPlaceChip($('#place-chip'), c.place, { loading: c.placeStatus === 'loading' && !c.place, label: placeLabel(c) });
 }
 
-const SOURCE_LABEL = { history: 'よく行く', osm: '周辺', address: '住所', manual: '手入力' };
+const SOURCE_LABEL = { history: 'よく行く', google: '周辺', osm: '周辺', address: '住所', manual: '手入力' };
 
 /**
  * 場所の選択シート。
@@ -250,10 +250,30 @@ async function openPlaceSheet({ candidates = [], current = null, pos = null, sta
     if (!name) return;
     pick({ name, lat: pos?.lat ?? null, lng: pos?.lng ?? null, source: 'manual' });
   };
+  const searchBox = el('div', { class: 'search-results' });
+  const runSearch = async () => {
+    const q = nameInput.value.trim();
+    if (!q) return;
+    if (!placeNetworkOn()) {
+      searchBox.replaceChildren(el('p', { class: 'muted small' }, 'メニューで「周辺の施設をネットで探す」がオフのため検索できません。'));
+      return;
+    }
+    searchBox.replaceChildren(el('p', { class: 'muted small' }, '検索しています…'));
+    try {
+      const found = await places.searchByName(q, pos);
+      searchBox.replaceChildren(
+        ...(found.length
+          ? found.map((p) => item(p, [p.kind, p.address].filter(Boolean).join('・')))
+          : [el('p', { class: 'muted small' }, '見つかりませんでした。「この名前で決定」で、そのまま登録できます。')]),
+      );
+    } catch {
+      searchBox.replaceChildren(el('p', { class: 'muted small' }, '検索できませんでした（通信を確認してください）。'));
+    }
+  };
   nameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      manualPick();
+      runSearch();
     }
   });
 
@@ -261,7 +281,7 @@ async function openPlaceSheet({ candidates = [], current = null, pos = null, sta
     status === 'loading' ? el('p', { class: 'muted small' }, '現在地と周辺の施設を確認しています…') : null,
     status === 'error' ? el('p', { class: 'muted small' }, error || '現在地を取得できませんでした') : null,
     candidates.length ? el('div', { class: 'list-label' }, '近くの候補') : null,
-    candidates.map((p) => item(p, SOURCE_LABEL[p.source])),
+    candidates.map((p) => item(p, [SOURCE_LABEL[p.source], p.kind, p.address].filter(Boolean).join('・'))),
     status === 'done' && !candidates.length ? el('p', { class: 'muted small' }, '近くに候補が見つかりませんでした') : null,
     onRelocate
       ? el('button', { class: 'list-item', type: 'button', onclick: () => { dlg.close(); onRelocate(); } },
@@ -269,10 +289,12 @@ async function openPlaceSheet({ candidates = [], current = null, pos = null, sta
       : null,
     frequent.length ? el('div', { class: 'list-label' }, 'よく使う場所') : null,
     frequent.map((p) => item({ name: p.name, lat: p.lat, lng: p.lng, source: 'history' })),
-    el('div', { class: 'list-label' }, '名前を入力'),
+    el('div', { class: 'list-label' }, '店名で探す・名前を入力'),
     el('div', { class: 'chips-row' },
       el('span', { class: 'chip', style: 'flex:1' }, nameInput),
-      el('button', { type: 'button', onclick: manualPick }, '決定')),
+      el('button', { type: 'button', onclick: runSearch }, '探す'),
+      el('button', { type: 'button', onclick: manualPick }, 'この名前で決定')),
+    searchBox,
     el('div', { class: 'list-label' }),
     el('button', { class: 'list-item', type: 'button', onclick: () => pick(null) }, el('span', { class: 'name muted' }, '場所なし')),
   ].flat().filter(Boolean));
@@ -658,6 +680,35 @@ $('#edit-delete').addEventListener('click', async () => {
 
 // ================================================================ menu: tags / backup / storage
 
+async function renderGoogleStatus() {
+  const st = await places.googleStatus();
+  let s = st.hasKey
+    ? `Google の施設データを使用中（今日 ${st.usedToday}/${st.limit} 回）。上限に達した日は OpenStreetMap に切り替わります。`
+    : '未設定のため、OpenStreetMap の施設データを使っています。';
+  if (st.hasKey && st.error) s += ` 直近のエラー：${st.error.message}（キーの制限設定を確認してください）`;
+  $('#google-status').textContent = s;
+  $('#google-key').value = '';
+  $('#google-key').placeholder = st.hasKey ? '設定済み（変更する場合のみ入力）' : 'Google の API キーを貼り付け';
+  $('#google-clear').hidden = !st.hasKey;
+}
+$('#google-save').addEventListener('click', async () => {
+  try {
+    await places.setGoogleKey($('#google-key').value);
+    toast('API キーを保存しました');
+    state.compose.locatedAt = 0;
+    state.compose.placeTouched = false;
+    locate({ force: true });
+  } catch (e) {
+    toast(e.message);
+  }
+  renderGoogleStatus();
+});
+$('#google-clear').addEventListener('click', async () => {
+  await places.setGoogleKey('');
+  toast('API キーを削除しました');
+  renderGoogleStatus();
+});
+
 $('#place-network').addEventListener('change', (e) => {
   localStorage.setItem(NET_KEY, e.target.checked ? '1' : '0');
   if (e.target.checked) {
@@ -669,7 +720,7 @@ $('#place-network').addEventListener('change', (e) => {
 $('#btn-menu').addEventListener('click', async () => {
   $('#place-network').checked = placeNetworkOn();
   renderTagAdmin();
-  await Promise.all([renderBackupStatus(), renderAutoBackup()]);
+  await Promise.all([renderBackupStatus(), renderAutoBackup(), renderGoogleStatus()]);
   openSheet($('#dlg-menu'));
 });
 

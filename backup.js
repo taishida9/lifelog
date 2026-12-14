@@ -9,7 +9,7 @@ const MAX_TEXT = 1_000_000; // 本文はほぼ無制限（長文も切らない�
 const MAX_NAME = 500;
 const MAX_DATA_JSON = 300 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
-const SOURCES = ['history', 'osm', 'address', 'manual'];
+const SOURCES = ['history', 'google', 'osm', 'address', 'manual'];
 
 // ================================================================ validation
 
