@@ -2,7 +2,7 @@
 // 新しい版は「全ファイルをそろえて取得できたとき」だけ切り替わる（新旧のファイルが混ざって起動しなくなるのを防ぐ）。
 // 地図 API（OpenStreetMap）などアプリ外への通信はキャッシュしない。
 // ※ アプリのファイルを変えたら VERSION を必ず上げること。
-const VERSION = '2026-12-14.1';
+const VERSION = '2026-12-14.2';
 const CACHE = `lifelog-shell-${VERSION}`;
 const SHELL = [
   './',

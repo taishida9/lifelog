@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#060A12">
   <meta name="color-scheme" content="dark">
-  <!-- 読み込めるのは自分のファイルだけ。外部へ通信できるのは位置候補のサーバー（Google Places / OpenStreetMap）だけ -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' https://places.googleapis.com https://overpass-api.de https://nominatim.openstreetmap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <!-- 読み込めるのは自分のファイルだけ。外部へ通信できるのは位置候補の OpenStreetMap の2サーバーだけ -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' https://overpass-api.de https://nominatim.openstreetmap.org; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin">
   <title>Lifelog</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -107,15 +107,10 @@
       <label class="toggle">
         <input type="checkbox" id="place-network">
         <span>周辺の施設をネットで探す
-          <span class="muted small">オンにすると、約10m 単位に丸めた現在地を Google（API キー設定時）または OpenStreetMap のサーバーに送って施設名を探します。オフでも、過去に選んだ場所と手入力は使えます。</span>
+          <span class="muted small">オンにすると、約10m 単位に丸めた現在地を OpenStreetMap のサーバーに送って施設名を探します。オフでも、過去に選んだ場所と手入力は使えます。</span>
         </span>
       </label>
-      <p class="small" id="google-status"></p>
-      <div class="chips-row">
-        <span class="chip" style="flex:1"><input id="google-key" class="tag-input" style="width:100%" autocomplete="off" spellcheck="false" maxlength="100"></span>
-        <button id="google-save" type="button">保存</button>
-        <button id="google-clear" type="button" class="danger">削除</button>
-      </div>
+
       <h3>自動バックアップ（毎日）</h3>
       <p class="muted small">その日最初にアプリを開いたときに自動で保存します。7日に1回は全体、それ以外の日は変わった分だけ。フォルダ保存では古いファイルは自動で整理します（全体2世代分を残す）。</p>
       <p class="small" id="ab-status"></p>

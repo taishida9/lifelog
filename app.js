@@ -216,7 +216,7 @@ function renderComposePlace() {
   renderPlaceChip($('#place-chip'), c.place, { loading: c.placeStatus === 'loading' && !c.place, label: placeLabel(c) });
 }
 
-const SOURCE_LABEL = { history: 'よく行く', google: '周辺', osm: '周辺', address: '住所', manual: '手入力' };
+const SOURCE_LABEL = { history: 'よく行く', osm: '周辺', address: '住所', manual: '手入力' };
 
 /**
  * 場所の選択シート。
@@ -680,35 +680,6 @@ $('#edit-delete').addEventListener('click', async () => {
 
 // ================================================================ menu: tags / backup / storage
 
-async function renderGoogleStatus() {
-  const st = await places.googleStatus();
-  let s = st.hasKey
-    ? `Google の施設データを使用中（今日 ${st.usedToday}/${st.limit} 回）。上限に達した日は OpenStreetMap に切り替わります。`
-    : '未設定のため、OpenStreetMap の施設データを使っています。';
-  if (st.hasKey && st.error) s += ` 直近のエラー：${st.error.message}（キーの制限設定を確認してください）`;
-  $('#google-status').textContent = s;
-  $('#google-key').value = '';
-  $('#google-key').placeholder = st.hasKey ? '設定済み（変更する場合のみ入力）' : 'Google の API キーを貼り付け';
-  $('#google-clear').hidden = !st.hasKey;
-}
-$('#google-save').addEventListener('click', async () => {
-  try {
-    await places.setGoogleKey($('#google-key').value);
-    toast('API キーを保存しました');
-    state.compose.locatedAt = 0;
-    state.compose.placeTouched = false;
-    locate({ force: true });
-  } catch (e) {
-    toast(e.message);
-  }
-  renderGoogleStatus();
-});
-$('#google-clear').addEventListener('click', async () => {
-  await places.setGoogleKey('');
-  toast('API キーを削除しました');
-  renderGoogleStatus();
-});
-
 $('#place-network').addEventListener('change', (e) => {
   localStorage.setItem(NET_KEY, e.target.checked ? '1' : '0');
   if (e.target.checked) {
@@ -720,7 +691,7 @@ $('#place-network').addEventListener('change', (e) => {
 $('#btn-menu').addEventListener('click', async () => {
   $('#place-network').checked = placeNetworkOn();
   renderTagAdmin();
-  await Promise.all([renderBackupStatus(), renderAutoBackup(), renderGoogleStatus()]);
+  await Promise.all([renderBackupStatus(), renderAutoBackup()]);
   openSheet($('#dlg-menu'));
 });
 
@@ -982,6 +953,7 @@ async function boot() {
   renderComposePhotos();
   renderComposePlace();
   await loadAll();
+  places.forgetGoogleSettings().catch(() => {});
   locate();
   // 起動直後の操作を邪魔しないよう、少し待ってから自動バックアップ
   setTimeout(() => runAutoBackup().catch((e) => console.warn('autobackup', e)), 2500);
